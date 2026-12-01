@@ -9,6 +9,10 @@ Current Version Group: Classic 'c'
 
 ---
 
+<img width="256" height="192" alt="screenshot" src="https://github.com/user-attachments/assets/1ba8b5c5-f3fe-491e-aa7e-a8d0f5820b66" />
+
+---
+
 ## ✨ Current Features
 
 - **Flat World:** Clean and optimized flat terrain ready for exploration and building.
@@ -18,6 +22,9 @@ Current Version Group: Classic 'c'
 - **Simple initial menu:** To select beetwen Flat World, Default World (Blocked for now) and Exit the game.
 - **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other persons!
 - **Sharing data:** Now you can take screenshots to show your builds to the world.
+
+<img width="256" height="192" alt="screenshot-00" src="https://github.com/user-attachments/assets/06147d47-00bc-4cf7-bf6d-1af0fe60efa2" />
+<img width="256" height="192" alt="screenshot-01" src="https://github.com/user-attachments/assets/3ee26110-9100-46f2-921b-fc38fc47df95" />
 
 ---
 
