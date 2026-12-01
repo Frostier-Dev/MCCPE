@@ -1,12 +1,13 @@
-# c0.12.0 Changelog
+# c0.12.1 Changelog
 
 ***Additions***: 
-- Sound Effects for putting and breaking blocks;
-- Initial simple menu.
+- Sound Effects for clicking at menus;
+- Keyboard ingame;
+- Ingame screenshot system;
+- Export and import worlds.
 
 ***Changes***:
-- Corrected renderer;
-- Frustum Culling implemented;
-- Structure reajusted.
+- Extended menu;
+- Controls.
 
-*Frostier71, 28/11/2026, 04:39*
+*Frostier71, 30/11/2026, 21:13*

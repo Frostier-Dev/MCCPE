@@ -42,7 +42,14 @@ public:
         if (lastLoaded != 0xFFFF) mmUnloadEffect(lastLoaded);
         mmLoadEffect(id);
         mmEffect(id);
+        mmUnloadEffect(id);
         lastLoaded = id;
+    }
+
+    static void playClick() {
+        mmLoadEffect(SFX_UI_CLICK);
+        mmEffect(SFX_UI_CLICK);
+        mmUnloadEffect(SFX_UI_CLICK);
     }
 };
 

@@ -14,6 +14,8 @@ Current Version Group: Classic 'c'
 - **Flat World:** Clean and optimized flat terrain ready for exploration and building.
 - **4 Distinct Block Types:** Includes 4 different types of blocks to build with.
 - **Building System:** Functional block placing and breaking mechanics designed for handheld controls.
+- **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other persons!
+- **Sharing data:** Now you can take screenshots to show your builds to the world.
 
 ---
 
@@ -28,9 +30,17 @@ Current Version Group: Classic 'c'
 
 > **Tip:** Use the default bootstrap.
 
+**How to capture moments**:
+1. Pause the game and navigate until reach 'Screenshot';
+2. Press A;
+
+> **Done!** Now look at your image at your computer
+> Exports in Bitmap (.bmp)
+
 **Controls**:
 - **A Button:** Jump;
 - **Y Button:** Crouch (toggle);
+- **B Button:** Run (toggle);
 - **L Trigger:** Break blocks;
 - **R Trigger:** Place blocks;
 - **D-Pad:** Move the player around the world;

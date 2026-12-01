@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cerrno>
 #include <string>
+#include <fstream>
 #include <nds.h>
 #include <maxmod9.h>
 #include <filesystem.h>
@@ -11,6 +12,7 @@
 #include "Minecraft.hpp"
 #include "Renderer.hpp"
 #include "SoundSYS.hpp"
+#include "save.hpp"
 
 #include "atlas.h"
 #include "earthbg.h"
@@ -26,17 +28,31 @@ STATE cState = STATE::IM;
 STATE pState = STATE::IM;
 bool crouch = false;
 extern int gfxPolys, gfxVerts;
+int noshot = 0;
+u16* subTextVram = nullptr;
+static std::string promptWorldPath();
 
 int lastTouchX = 0;
 int lastTouchY = 0;
 bool wasTouched = false;
 float cameraAngleY = 0.0f;
 float cameraAngleX = 0.0f;
+bool running_p = false;
+float vel = 0.08f;
 uint8_t bs = 3;
 
 std::string worldtype = "flat";
 uint8_t choaaa = 0;
-uint8_t maa = 1;
+uint8_t maa = 0xFF;            // last drawn menu entry (0xFF = force redraw)
+bool readyaaa = true;          // true = world still needs to be generated
+const char* statusMsg = nullptr;
+
+#define MENU_COUNT 6
+static const char* const MENU_LABELS[MENU_COUNT] = {
+    "Flat World", "Default World (BLOCKED)", "Exit Game",
+    "Screenshot", "Export World", "Import World"
+};
+static const int MENU_Y[MENU_COUNT] = { 47, 57, 67, 87, 107, 117 };
 
 bool ingame = true;
 int frame_count = 0;
@@ -47,6 +63,68 @@ void timer_handler(void) {
     current_fps = frame_count;
     frame_count = 0;
     spas = true;
+}
+
+static bool takeScreenshot() {
+    mkdir(saveDir(), 0777);
+
+    char path[96];
+    struct stat st;
+    while (noshot < 100) {
+        snprintf(path, sizeof(path), "%s/screenshot-%02d.bmp", saveDir(), noshot);
+        if (stat(path, &st) != 0) break;   // first unused slot
+        noshot++;
+    }
+    if (noshot >= 100) return false;
+
+    FILE* imgOut = fopen(path, "wb");
+    if (imgOut == NULL) return false;
+
+    const u8 oldVramB = VRAM_B_CR;
+    vramSetBankB(VRAM_B_LCD);
+
+    REG_DISPCAPCNT = DCAP_BANK(1) |
+        DCAP_SIZE(DCAP_SIZE_256x192) |
+        DCAP_MODE(DCAP_MODE_A) |
+        DCAP_SRC_A(DCAP_SRC_A_COMPOSITED) |
+        DCAP_ENABLE;
+
+    while (REG_DISPCAPCNT & DCAP_ENABLE) { swiWaitForVBlank(); }
+
+    uint8_t bmpHeader[54] = {
+        'B', 'M',
+        0x36, 0x40, 0x02, 0x00,
+        0, 0, 0, 0,
+        0x36, 0, 0, 0,
+        0x28, 0, 0, 0,
+        0x00, 0x01, 0, 0,
+        0xC0, 0x00, 0, 0,
+        0x01, 0,
+        0x18, 0,
+        0, 0, 0, 0,
+        0x00, 0x40, 0x02, 0x00,
+        0x13, 0x0B, 0, 0,
+        0x13, 0x0B, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0
+    };
+    fwrite(bmpHeader, 1, 54, imgOut);
+
+    uint8_t lineBuffer[256 * 3];
+    for (int y = 191; y >= 0; y--) {
+        for (int x = 0; x < 256; x++) {
+            uint16_t color = VRAM_B[y * 256 + x];
+            lineBuffer[x * 3 + 0] = ((color >> 10) & 0x1F) << 3;
+            lineBuffer[x * 3 + 1] = ((color >> 5) & 0x1F) << 3;
+            lineBuffer[x * 3 + 2] = (color & 0x1F) << 3;
+        }
+        fwrite(lineBuffer, 1, sizeof(lineBuffer), imgOut);
+    }
+    fclose(imgOut);
+
+    VRAM_B_CR = oldVramB;
+    noshot++;
+    return true;
 }
 
 void input(float& moveX, float& moveZ) {
@@ -77,7 +155,6 @@ void input(float& moveX, float& moveZ) {
         if (cameraAngleY < -89.0f) cameraAngleY = -89.0f;
 
         float rad = cameraAngleX * (M_PI / 180.0f);
-        float vel = 0.08f;
 
         if (keys & KEY_UP) {
             moveX -= sinf(rad) * vel;
@@ -96,13 +173,13 @@ void input(float& moveX, float& moveZ) {
             moveZ -= sinf(rad) * vel;
         }
 
-        if (keys_down & KEY_START)  {
-            if (cState == STATE::GAME) {
-                cState = STATE::IM;
-                maa = 4;
-            }
+        if (keys_down & KEY_START) {
+            cState = STATE::IM;
+            statusMsg = nullptr;
+            maa = 0xFF;
         }
         if (keys_down & KEY_Y)      { crouch = !crouch; }
+        if (keys_down & KEY_B)      { running_p = !running_p; }
         if ((keys_down & KEY_A) && local_player.is_on_ground) {
             local_player.vy = 0.16f;
             local_player.is_on_ground = false;
@@ -134,32 +211,48 @@ void input(float& moveX, float& moveZ) {
             }
         }
     } else if (cState == STATE::IM) {
-        if (choaaa == 0) {
-            if (keys_down & KEY_A) {
+        if (keys_down & KEY_DOWN) {
+            if (choaaa < MENU_COUNT - 1) { choaaa++; statusMsg = nullptr; }
+        } else if (keys_down & KEY_UP) {
+            if (choaaa > 0) { choaaa--; statusMsg = nullptr; }
+        } else if (keys_down & KEY_A) {
+            switch (choaaa) {
+            case 0:
+                SoundSYS::playClick();
                 worldtype = "flat";
                 cState = STATE::GAME;
-            }
-            if (keys_down & KEY_DOWN) {
-                choaaa++;
-            }
-        }
-        if (choaaa == 1) {
-            if (keys_down & KEY_A) {
-                ;
-            }
-            if (keys_down & KEY_DOWN) {
-                choaaa++;
-            }
-            if (keys_down & KEY_UP) {
-                choaaa--;
-            }
-        }
-        if (choaaa == 2) {
-            if (keys_down & KEY_A) {
+                break;
+            case 2:
+                SoundSYS::playClick();
                 ingame = false;
+                break;
+            case 3:
+                SoundSYS::playClick();
+                statusMsg = takeScreenshot() ? "Screenshot saved" : "Screenshot failed";
+                maa = 0xFF;
+                break;
+            case 4:
+                SoundSYS::playClick();
+                statusMsg = Export() ? "World exported" : "Export failed";
+                maa = 0xFF;
+                break;
+            case 5: {
+                SoundSYS::playClick();
+                std::string chosenPath = promptWorldPath();
+                if (chosenPath.empty()) {
+                    statusMsg = "Import cancelled";
+                } else if (Import(chosenPath)) {
+                    readyaaa = false;
+                    statusMsg = "World imported";
+                    cState   = STATE::GAME;
+                } else {
+                    statusMsg = "Import failed";
+                }
+                maa = 0xFF;
+                break;
             }
-            if (keys_down & KEY_UP) {
-                choaaa--;
+            default:
+                break;
             }
         }
     }
@@ -271,6 +364,271 @@ void clearText(u16* vram) {
     dmaFillHalfWords(0, vram, 256 * 192);
 }
 
+// ---- BEGIN KEYBOARD ---------------------------------------------------------
+// Custom on-screen keyboard. It is drawn straight into the sub-screen text
+// bitmap (subTextVram), so it never touches the earth background, the sub BG
+// layers, or any palette entry that is already in use.
+
+struct KbColors {
+    u8 border, field, face, hi, sh, press;
+    u8 acc, accHi, accSh, accPr;
+    u8 dng, dngHi, dngSh, dngPr;
+};
+static KbColors KC;
+
+// Adds the keyboard colours to palette slots the earth background doesn't use.
+// Existing entries (including the white/gray text colours) are left alone.
+static void initKeyboardPalette() {
+    bool used[256];
+    for (int i = 0; i < 256; i++) used[i] = false;
+    used[0] = used[TEXT_COLOR_WHITE] = used[TEXT_SHADOW_GRAY] = true;
+
+    const u8* tiles = (const u8*)earthbgTiles;
+    for (u32 i = 0; i < (u32)earthbgTilesLen; i++) used[tiles[i]] = true;
+
+    struct Def { u8* slot; u16 color; };
+    const Def defs[] = {
+        { &KC.border, RGB8(0x12, 0x12, 0x12) },
+        { &KC.field,  RGB8(0x1E, 0x1E, 0x1E) },
+        { &KC.face,   RGB8(0x62, 0x62, 0x62) },
+        { &KC.hi,     RGB8(0x9C, 0x9C, 0x9C) },
+        { &KC.sh,     RGB8(0x3A, 0x3A, 0x3A) },
+        { &KC.press,  RGB8(0x4C, 0x4C, 0x4C) },
+        { &KC.acc,    RGB8(0x4C, 0x8F, 0x2B) },
+        { &KC.accHi,  RGB8(0x80, 0xC4, 0x56) },
+        { &KC.accSh,  RGB8(0x2A, 0x56, 0x17) },
+        { &KC.accPr,  RGB8(0x3B, 0x72, 0x21) },
+        { &KC.dng,    RGB8(0xA8, 0x3A, 0x32) },
+        { &KC.dngHi,  RGB8(0xDB, 0x6E, 0x62) },
+        { &KC.dngSh,  RGB8(0x5E, 0x1E, 0x1A) },
+        { &KC.dngPr,  RGB8(0x8A, 0x2E, 0x28) },
+    };
+
+    int next = 255;
+    for (const Def& d : defs) {
+        while (next > 0 && used[next]) next--;
+        if (next <= 0) { *d.slot = TEXT_SHADOW_GRAY; continue; }   // out of slots: fall back to gray
+        used[next] = true;
+        BG_PALETTE_SUB[next] = d.color;
+        *d.slot = (u8)next;
+    }
+}
+
+static void kbFillRect(u16* vram, int x, int y, int w, int h, u8 c) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > 256) w = 256 - x;
+    if (y + h > 192) h = 192 - y;
+    if (w <= 0 || h <= 0) return;
+
+    const u16 pair = (u16)(c | (c << 8));
+    for (int j = y; j < y + h; j++) {
+        u16* row = vram + j * 128;          // 256 px per row, 2 px per halfword
+        int i = x;
+        const int end = x + w;
+        if (i & 1) { putPixelBmp8(vram, i, j, c); i++; }
+        for (; i + 1 < end; i += 2) row[i >> 1] = pair;
+        if (i < end) putPixelBmp8(vram, i, j, c);
+    }
+}
+
+static int kbTextWidth(const char* s) {
+    int w = 0;
+    for (; *s; s++) w += charWidths[(unsigned char)*s] + 2;
+    return w > 0 ? w - 2 : 0;
+}
+
+static void kbDrawIcon(int x, int y, const char* const* rows, int nRows, u8 color) {
+    for (int r = 0; r < nRows; r++)
+        for (int c = 0; rows[r][c]; c++)
+            if (rows[r][c] == 'X') putPixelBmp8(subTextVram, x + c, y + r, color);
+}
+
+static const char* const ICON_BKSP[7] = {
+    "...X.......",
+    "..XX.......",
+    ".XXXXXXXXX.",
+    "XXXXXXXXXXX",
+    ".XXXXXXXXX.",
+    "..XX.......",
+    "...X.......",
+};
+static const char* const ICON_SPACE[3] = {
+    "X.............X",
+    "X.............X",
+    "XXXXXXXXXXXXXXX",
+};
+
+enum { KBK_CLEAR = 1, KBK_BKSP = 8, KBK_ENTER = 10, KBK_CANCEL = 27 };
+enum { KBS_NORMAL = 0, KBS_ACCENT, KBS_DANGER };
+
+struct KbKey {
+    int16_t x, y, w, h;
+    uint8_t code;
+    uint8_t style;
+    char    label[8];
+};
+static KbKey kbKeys[64];
+static int   kbCount = 0;
+
+static void buildKeyboard() {
+    static const int X0 = 2, Y0 = 48, PX = 23, PY = 26, KH = 24;
+    static const char* const ROWS[4] = { "1234567890", "qwertyuiop/", "asdfghjkl.-", "zxcvbnm_:" };
+
+    kbCount = 0;
+    auto add = [&](int row, int col, int span, uint8_t code, const char* label, uint8_t style) {
+        KbKey& k = kbKeys[kbCount++];
+        k.x = X0 + col * PX;
+        k.y = Y0 + row * PY;
+        k.w = span * PX - 2;
+        k.h = KH;
+        k.code = code;
+        k.style = style;
+        snprintf(k.label, sizeof(k.label), "%s", label);
+    };
+
+    for (int r = 0; r < 4; r++) {
+        int col = 0;
+        for (const char* p = ROWS[r]; *p; p++, col++) {
+            char s[2] = { *p, 0 };
+            add(r, col, 1, (uint8_t)*p, s, KBS_NORMAL);
+        }
+        if (r == 0) add(0, col, 1, KBK_BKSP,  "",   KBS_NORMAL);
+        if (r == 3) add(3, col, 2, KBK_ENTER, "OK", KBS_ACCENT);
+    }
+    add(4, 0, 3, KBK_CANCEL, "Cancel", KBS_DANGER);
+    add(4, 3, 5, ' ',        "",       KBS_NORMAL);
+    add(4, 8, 3, KBK_CLEAR,  "Clear",  KBS_NORMAL);
+}
+
+static int kbHitTest(int px, int py) {
+    for (int i = 0; i < kbCount; i++) {
+        const KbKey& k = kbKeys[i];
+        if (px >= k.x && px < k.x + k.w && py >= k.y && py < k.y + k.h) return i;
+    }
+    return -1;
+}
+
+// Square key: solid dark outline, light top/left edge, thick dark bottom/right
+// edge (raised look). Pressed keys invert the bevel and shift the label 1px.
+static void kbDrawKey(const KbKey& k, bool pressed) {
+    u8 face, hi, sh, pr;
+    switch (k.style) {
+    case KBS_ACCENT: face = KC.acc; hi = KC.accHi; sh = KC.accSh; pr = KC.accPr; break;
+    case KBS_DANGER: face = KC.dng; hi = KC.dngHi; sh = KC.dngSh; pr = KC.dngPr; break;
+    default:         face = KC.face; hi = KC.hi;   sh = KC.sh;    pr = KC.press;  break;
+    }
+
+    u16* v = subTextVram;
+    const int ix = k.x + 1, iy = k.y + 1, iw = k.w - 2, ih = k.h - 2;
+
+    kbFillRect(v, k.x, k.y, k.w, k.h, KC.border);
+    kbFillRect(v, ix, iy, iw, ih, pressed ? pr : face);
+
+    if (!pressed) {
+        kbFillRect(v, ix,          iy,          iw, 1, hi);
+        kbFillRect(v, ix,          iy,          1, ih, hi);
+        kbFillRect(v, ix,          iy + ih - 2, iw, 2, sh);
+        kbFillRect(v, ix + iw - 2, iy,          2, ih, sh);
+    } else {
+        kbFillRect(v, ix,          iy,          iw, 2, sh);
+        kbFillRect(v, ix,          iy,          2, ih, sh);
+        kbFillRect(v, ix,          iy + ih - 1, iw, 1, hi);
+        kbFillRect(v, ix + iw - 1, iy,          1, ih, hi);
+    }
+
+    const int off = pressed ? 1 : 0;
+    const int cx = k.x + k.w / 2 + off;
+    const int cy = k.y + k.h / 2 + off;
+
+    if (k.code == KBK_BKSP) {
+        kbDrawIcon(cx - 5 + 1, cy - 3 + 1, ICON_BKSP, 7, KC.border);
+        kbDrawIcon(cx - 5,     cy - 3,     ICON_BKSP, 7, TEXT_COLOR_WHITE);
+    } else if (k.code == ' ') {
+        kbDrawIcon(cx - 7 + 1, cy - 1 + 1, ICON_SPACE, 3, KC.border);
+        kbDrawIcon(cx - 7,     cy - 1,     ICON_SPACE, 3, TEXT_COLOR_WHITE);
+    } else {
+        const int tx = cx - kbTextWidth(k.label) / 2;
+        const int ty = cy - 4;
+        drawText(v, tx + 1, ty + 1, k.label, KC.border);
+        drawText(v, tx,     ty,     k.label, TEXT_COLOR_WHITE);
+    }
+}
+
+// Inset text field; shows the tail of the path if it is too long to fit.
+static void kbDrawField(const std::string& path) {
+    u16* v = subTextVram;
+    kbFillRect(v, 8,  20, 240, 22, KC.border);
+    kbFillRect(v, 9,  21, 238, 20, KC.sh);
+    kbFillRect(v, 10, 22, 236, 18, KC.field);
+
+    std::string shown = path + "_";
+    while (shown.size() > 1 && kbTextWidth(shown.c_str()) > 228) shown.erase(0, 1);
+    drawText(v, 13, 27, shown.c_str(), TEXT_COLOR_WHITE);
+}
+
+static void kbDrawAll(const std::string& path) {
+    clearText(subTextVram);
+    drawText(subTextVram, 9, 7,   "Import World - enter path", TEXT_SHADOW_GRAY);
+    drawText(subTextVram, 8, 6,   "Import World - enter path", TEXT_COLOR_WHITE);
+    drawText(subTextVram, 9, 183, "Touch to type    B: cancel", TEXT_SHADOW_GRAY);
+    drawText(subTextVram, 8, 182, "Touch to type    B: cancel", TEXT_COLOR_WHITE);
+    kbDrawField(path);
+    for (int i = 0; i < kbCount; i++) kbDrawKey(kbKeys[i], false);
+}
+
+static std::string promptWorldPath() {
+    std::string path = "minecraft/";
+    bool done = false;
+    bool cancelled = false;
+    int  pressed = -1;
+
+    buildKeyboard();
+    kbDrawAll(path);
+
+    while (!done) {
+        swiWaitForVBlank();
+        scanKeys();
+        const uint32_t down = keysDown();
+        const uint32_t held = keysHeld();
+
+        if (down & KEY_B) { cancelled = true; break; }
+
+        if (held & KEY_TOUCH) {
+            touchPosition t;
+            touchRead(&t);
+            const int hit = kbHitTest(t.px, t.py);
+
+            if (down & KEY_TOUCH) {                 // new tap: act immediately
+                pressed = hit;
+                if (hit >= 0) {
+                    kbDrawKey(kbKeys[hit], true);
+                    SoundSYS::playClick();
+                    switch (kbKeys[hit].code) {
+                    case KBK_ENTER:  done = true; break;
+                    case KBK_CANCEL: cancelled = true; done = true; break;
+                    case KBK_BKSP:   if (!path.empty()) path.pop_back(); kbDrawField(path); break;
+                    case KBK_CLEAR:  path.clear(); kbDrawField(path); break;
+                    default:
+                        if (path.size() < 48) { path.push_back((char)kbKeys[hit].code); kbDrawField(path); }
+                        break;
+                    }
+                }
+            } else if (pressed >= 0 && hit != pressed) {   // finger slid off the key
+                kbDrawKey(kbKeys[pressed], false);
+                pressed = -1;
+            }
+        } else if (pressed >= 0) {                  // finger lifted
+            kbDrawKey(kbKeys[pressed], false);
+            pressed = -1;
+        }
+    }
+
+    clearText(subTextVram);
+    return cancelled ? std::string() : path;
+}
+// ---- END KEYBOARD -----------------------------------------------------------
+
 int main(int argc, char* argv[]) {
     Renderer_Init();
     Renderer_LoadTexture(atlasBitmap);
@@ -291,20 +649,20 @@ int main(int argc, char* argv[]) {
 
     int textBg = bgInit(3, BgType_Bmp8, BgSize_B8_256x256, 4, 0);
     u16* textVram = bgGetGfxPtr(textBg);
+    int subTextBg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 4, 0);
+    subTextVram = bgGetGfxPtr(subTextBg);
     initTextPalette();
 
     bgSetPriority(3, 0);
     bgSetPriority(1, 1);
     bgSetPriority(0, 2);
 
-    int subTextBg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 4, 0);
-    u16* subTextVram = bgGetGfxPtr(subTextBg);
-
     bgSetPriority(subTextBg, 0);
     bgSetPriority(subBg, 1);
 
     BG_PALETTE_SUB[TEXT_COLOR_WHITE] = RGB15(31, 31, 31);
     BG_PALETTE_SUB[TEXT_SHADOW_GRAY] = RGB8(0x7A, 0x7A, 0x7A); 
+    initKeyboardPalette();
 
     initProportionalFont();
     clearText(textVram);
@@ -313,7 +671,6 @@ int main(int argc, char* argv[]) {
         drawText(textVram, x + 1, y + 1, str, TEXT_SHADOW_GRAY);
         drawText(textVram, x,     y,     str, TEXT_COLOR_WHITE);
     };
-    //hi to someone that is reading this
     clearText(subTextVram);
 
     auto drawSubTextShadow = [&](int x, int y, const char* str) {
@@ -321,13 +678,24 @@ int main(int argc, char* argv[]) {
         drawText(subTextVram, x,     y,     str, TEXT_COLOR_WHITE);
     };
 
+    auto drawMenu = [&]() {
+        clearText(subTextVram);
+        char line[40];
+        for (int i = 0; i < MENU_COUNT; i++) {
+            snprintf(line, sizeof(line), "%c %s", (i == choaaa) ? '>' : ' ', MENU_LABELS[i]);
+            drawSubTextShadow(68, MENU_Y[i], line);
+        }
+        if (statusMsg) drawSubTextShadow(68, 137, statusMsg);
+    };
+
     RegisterSetup();
 
-    drawTextShadow(2, 2, "Minecraft: Nintendo DS Edition\nc0.12.0");
+    drawTextShadow(2, 2, "Minecraft: Nintendo DS Edition\nc0.12.1");
     drawTextShadow(2, 172, "Not Licensed, by Frostier71");
     drawTextShadow(2, 182, "Selected Block: Cobblestone");
 
-    (void)nitroFSInit(NULL);
+    fatInitDefault();
+    nitroFSInit(NULL);
 
     soundEnable();
 
@@ -337,29 +705,12 @@ int main(int argc, char* argv[]) {
 
     timerStart(0, ClockDivider_1024, TIMER_FREQ_1024(1), timer_handler);
 
-    bool readyaaa = true;
-
     while (ingame) {
         if (cState == STATE::IM) {
             float dummyX = 0.0f, dummyZ = 0.0f;
             input(dummyX, dummyZ);
-            if(maa != choaaa) {
-                clearText(subTextVram);
-                if(choaaa == 0) {
-                    drawSubTextShadow(88, 87,  "> Flat World");
-                    drawSubTextShadow(88, 97,  "  Default World (BLOCKED)");
-                    drawSubTextShadow(88, 107, "  Exit Game");
-                }
-                else if(choaaa == 1) {
-                    drawSubTextShadow(88, 87,  "  Flat World");
-                    drawSubTextShadow(88, 97,  "> Default World (BLOCKED)");
-                    drawSubTextShadow(88, 107, "  Exit Game");
-                }
-                else if(choaaa == 2) {
-                    drawSubTextShadow(88, 87,  "  Flat World");
-                    drawSubTextShadow(88, 97,  "  Default World (BLOCKED)");
-                    drawSubTextShadow(88, 107, "> Exit Game");
-                }
+            if (maa != choaaa) {
+                drawMenu();
                 maa = choaaa;
             }
         } else if (cState == STATE::GAME) {
@@ -369,6 +720,7 @@ int main(int argc, char* argv[]) {
                 clearText(subTextVram);
                 readyaaa = false;
             }
+            if(running_p) { vel = 0.104f; } else { vel = 0.08f; }
             float moveX = 0.0f;
             float moveZ = 0.0f;
             input(moveX, moveZ);
