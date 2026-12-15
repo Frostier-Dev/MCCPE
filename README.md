@@ -1,7 +1,7 @@
 # <img width="32" height="32" alt="icon" src="https://github.com/user-attachments/assets/357965f6-c8a4-4337-80c8-ae58510a81b9" /> Minecraft: Portable CXX Engine
 
 ```text
-Current Version: c0.12.1
+Current Version: c0.13.0
 Current Version Group: Classic 'c'
 ```
 
@@ -9,13 +9,14 @@ Current Version Group: Classic 'c'
 
 ---
 
-<img width="256" height="192" alt="screenshot" src="https://github.com/user-attachments/assets/1ba8b5c5-f3fe-491e-aa7e-a8d0f5820b66" />
+[screenshot-02.bmp](https://github.com/user-attachments/files/36358705/screenshot-02.bmp)
 
 ---
 
 ## ✨ Current Features
 
 - **Flat World:** Clean and optimized flat terrain ready for exploration and building.
+- **Default World:** Generated using Noise with Perlin.
 - **4 Distinct Block Types:** Includes 4 different types of blocks to build with.
 - **Building System:** Functional block placing and breaking mechanics designed for handheld controls.
 - **Music track and Sound Effects:** Now includes functional sounds!
@@ -23,7 +24,7 @@ Current Version Group: Classic 'c'
 - **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other players!
 - **Sharing data:** Now you can take screenshots to show your builds to the world.
 
-<img width="256" height="192" alt="screenshot-00" src="https://github.com/user-attachments/assets/06147d47-00bc-4cf7-bf6d-1af0fe60efa2" />
+<img width="960" height="544" alt="EBOO00649_00008" src="https://github.com/user-attachments/assets/535b17e7-9db0-4e20-b322-182fa96dcd07" />
 <img width="256" height="192" alt="screenshot-01" src="https://github.com/user-attachments/assets/3ee26110-9100-46f2-921b-fc38fc47df95" />
 
 ---
@@ -55,15 +56,3 @@ Current Version Group: Classic 'c'
 - **D-Pad:** Move the player around the world; Move trought the menu;
 - **Touch Screen:** Control the player's camera;
 - **Start**: Pause the game and go back to the menu.
-
----
-
-## 📂 Project Structure
-
-```text
-MCCPE/
-├── audio/       # Sound effects and music assets
-├── graphics/    # Textures and 3D assets
-├── nitrofs/     # Filesystem assets bundled into the NDS ROM
-└── source/      # Core C++ engine source code
-```
