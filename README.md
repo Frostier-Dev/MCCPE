@@ -18,9 +18,9 @@ Current Version Group: Classic 'c'
 - **Flat World:** Clean and optimized flat terrain ready for exploration and building.
 - **4 Distinct Block Types:** Includes 4 different types of blocks to build with.
 - **Building System:** Functional block placing and breaking mechanics designed for handheld controls.
-- **Music track and Sound Effects:** Contains now functional sounds!
-- **Simple initial menu:** To select beetwen Flat World, Default World (Blocked for now) and Exit the game.
-- **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other persons!
+- **Music track and Sound Effects:** Now includes functional sounds!
+- **Simple initial menu:** To select between Flat World, Default World (Blocked for now) and Exit the game.
+- **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other players!
 - **Sharing data:** Now you can take screenshots to show your builds to the world.
 
 <img width="256" height="192" alt="screenshot-00" src="https://github.com/user-attachments/assets/06147d47-00bc-4cf7-bf6d-1af0fe60efa2" />
