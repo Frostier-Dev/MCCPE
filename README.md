@@ -9,7 +9,7 @@ Current Version Group: Classic 'c'
 
 ---
 
-[screenshot-02.bmp](https://github.com/user-attachments/files/36358705/screenshot-02.bmp)
+<img width="256" height="192" alt="screenshot-02" src="https://github.com/user-attachments/assets/b32fd3a6-2030-4639-9448-3942658a0d8e" />
 
 ---
 
@@ -24,8 +24,8 @@ Current Version Group: Classic 'c'
 - **Exporting and importing worlds:** Now, by the menu, you can export your worlds and import worlds from other players!
 - **Sharing data:** Now you can take screenshots to show your builds to the world.
 
-<img width="960" height="544" alt="EBOO00649_00008" src="https://github.com/user-attachments/assets/535b17e7-9db0-4e20-b322-182fa96dcd07" />
-<img width="256" height="192" alt="screenshot-01" src="https://github.com/user-attachments/assets/3ee26110-9100-46f2-921b-fc38fc47df95" />
+<img width="960" height="544" alt="EBOO00649_00000" src="https://github.com/user-attachments/assets/9cbd7a04-586d-49d9-adcb-a3e5b93ea917" />
+<img width="512" height="384" alt="screenshot-01" src="https://github.com/user-attachments/assets/3ee26110-9100-46f2-921b-fc38fc47df95" />
 
 ---
 
