@@ -3,6 +3,8 @@
 #include "Minecraft.hpp"
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
+#include <climits>
 #include <string>
 #include <filesystem.h>
 #include <sys/stat.h>
@@ -10,9 +12,76 @@
 
 #define MAX_WORLDS 100
 
+// Counters defined in main.cpp and persisted in minecraft_nds_e.sav.
+extern int noworlds;
+extern int noshot;
+
+struct SaveSettingsData {
+    char magic[4];
+    uint32_t version;
+    uint32_t noworlds;
+    uint32_t noshots;
+};
+
+static inline const char* settingsDir() {
+    return isDSiMode() ? "sd:/saves" : "fat:/saves";
+}
+
+static inline const char* settingsPath() {
+    return isDSiMode()
+        ? "sd:/saves/minecraft_nds_e.sav"
+        : "fat:/saves/minecraft_nds_e.sav";
+}
+
+inline bool SaveSettings() {
+    mkdir(settingsDir(), 0777);
+
+    FILE* file = fopen(settingsPath(), "wb");
+    if (file == nullptr) return false;
+
+    const SaveSettingsData data = {
+        {'M', 'C', 'N', 'D'},
+        1,
+        (uint32_t)((noworlds < 0) ? 0 : noworlds),
+        (uint32_t)((noshot < 0) ? 0 : noshot)
+    };
+
+    const bool ok = fwrite(&data, 1, sizeof(data), file) == sizeof(data);
+    fclose(file);
+    return ok;
+}
+
+inline bool LoadSaveSettings() {
+    SaveSettingsData data = {};
+
+    FILE* file = fopen(settingsPath(), "rb");
+    if (file == nullptr) {
+        noworlds = 0;
+        noshot = 0;
+        return SaveSettings(); // Create the file with default counters.
+    }
+
+    const bool ok = fread(&data, 1, sizeof(data), file) == sizeof(data);
+    fclose(file);
+
+    if (!ok ||
+        memcmp(data.magic, "MCND", 4) != 0 ||
+        data.version != 1 ||
+        data.noworlds > INT_MAX ||
+        data.noshots > INT_MAX) {
+        noworlds = 0;
+        noshot = 0;
+        return SaveSettings();
+    }
+
+    noworlds = (int)data.noworlds;
+    noshot = (int)data.noshots;
+    return true;
+}
+
 static const uint8_t mcdsHeader[5] = {
     'M', 'C', 'D', 'S',
-    0x03
+    0x04
 };
 
 static inline const char* saveDir() {
@@ -46,8 +115,41 @@ inline bool Export() {
         fwrite(loadedChunks, 1, sizeof(loadedChunks), world) == sizeof(loadedChunks);
     fclose(world);
 
-    if (!ok) remove(path.c_str());
-    return ok;
+    if (!ok) {
+        remove(path.c_str());
+        return false;
+    }
+
+    noworlds++;
+    SaveSettings();
+    return true;
+}
+
+inline bool Export(const std::string& customName) {
+    if (customName.empty() || customName == "." || customName == "..") return false;
+    if (customName.find('/') != std::string::npos ||
+        customName.find('\\') != std::string::npos ||
+        customName.find(':') != std::string::npos) return false;
+
+    std::string filename = customName;
+    if (filename.size() < 4 || filename.substr(filename.size() - 4) != ".mcw")
+        filename += ".mcw";
+
+    mkdir(saveDir(), 0777);
+    const std::string path = std::string(saveDir()) + "/" + filename;
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) return false;
+
+    FILE* world = fopen(path.c_str(), "wb");
+    if (world == nullptr) return false;
+    const bool ok =
+        fwrite(mcdsHeader,   1, sizeof(mcdsHeader),   world) == sizeof(mcdsHeader) &&
+        fwrite(loadedChunks, 1, sizeof(loadedChunks), world) == sizeof(loadedChunks);
+    fclose(world);
+    if (!ok) { remove(path.c_str()); return false; }
+    noworlds++;
+    SaveSettings();
+    return true;
 }
 
 inline bool Import(const std::string& inputPath) {

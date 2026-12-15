@@ -79,14 +79,6 @@ void RegisterSetup(void) {
 }
 
 void GenerateWorld(std::string type) {
-    static uint32_t seedg = 0;
-    if (seedg == 0) {
-        seedg = (uint32_t)time(NULL) ^ (uint32_t)TIMER0_DATA;
-        if (seedg == 0) seedg = 123456789;
-    }
-    const siv::PerlinNoise::seed_type seed = xorshift32(&seedg);
-    static siv::PerlinNoise perlin;
-    perlin.reseed(seed);
     if(type == "flat") {
         for (int gx = 0; gx < LOADED_X; gx++) {
             for (int gz = 0; gz < LOADED_Z; gz++) {
@@ -118,6 +110,70 @@ void GenerateWorld(std::string type) {
         }
         local_player.x = 8.0f;
         local_player.y = 18.0f;
+        local_player.z = 8.0f;
+        local_player.vx = 0.0f;
+        local_player.vy = 0.0f;
+        local_player.vz = 0.0f;
+        local_player.is_on_ground = false;
+    }
+    if (type == "noise") {
+        static uint32_t seedg = 0;
+        if (seedg == 0) {
+            seedg = (uint32_t)time(NULL) ^ (uint32_t)TIMER0_DATA;
+            if (seedg == 0) seedg = 123456789;
+        }
+        const siv::PerlinNoise::seed_type seed = xorshift32(&seedg);
+        static siv::PerlinNoise perlin;
+        perlin.reseed(seed);
+
+        // Basic Perlin terrain: one height per column, grass on top, 3 layers of dirt, cobblestone below.
+        const double frequency   = 0.05;   // lower = wider hills
+        const int    octaves     = 2;
+        const double persistence = 0.5;
+        const int    baseHeight  = 6;      // lowest possible surface
+        const int    amplitude   = 20;     // surface = baseHeight + noise(0..1) * amplitude
+        int spawnSurface = baseHeight;
+
+        for (int gx = 0; gx < LOADED_X; gx++) {
+            for (int gz = 0; gz < LOADED_Z; gz++) {
+                Chunk& c = loadedChunks[gx][gz];
+                memset(c.blocks, 0, sizeof(c.blocks));
+                memset(c.light, 0xF0, sizeof(c.light));
+
+                c.chunkX = gx - 1;
+                c.chunkZ = gz - 1;
+                c.loaded = true;
+                c.active = true;
+                c.modified = false;
+                c.dirty = true;
+                c.displayListId = -1;
+
+                for (int z = 0; z < CHUNK_WIDTH; z++) {
+                    for (int x = 0; x < CHUNK_WIDTH; x++) {
+                        const int wx = c.chunkX * CHUNK_WIDTH + x;
+                        const int wz = c.chunkZ * CHUNK_WIDTH + z;
+
+                        const double n = perlin.normalizedOctave2D_01(wx * frequency, wz * frequency, octaves, persistence);
+                        int h = baseHeight + (int)(n * amplitude);
+                        if (h < 1) h = 1;
+                        if (h > CHUNK_HEIGHT - 3) h = CHUNK_HEIGHT - 3;
+
+                        for (int y = 0; y <= h; y++) {
+                            uint8_t blockId;
+                            if (y == h)          blockId = 1;   // grass
+                            else if (y >= h - 3) blockId = 2;   // dirt
+                            else                 blockId = 3;   // cobblestone
+                            c.blocks[y][z][x] = blockId;
+                        }
+
+                        if (wx == 8 && wz == 8) spawnSurface = h;
+                    }
+                }
+            }
+        }
+
+        local_player.x = 8.0f;
+        local_player.y = (float)spawnSurface + 2.0f;   // 1 block above the top face of the surface block
         local_player.z = 8.0f;
         local_player.vx = 0.0f;
         local_player.vy = 0.0f;

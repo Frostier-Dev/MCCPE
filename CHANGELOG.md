@@ -1,13 +1,11 @@
 # c0.12.1 Changelog
 
 ***Additions***: 
-- Sound Effects for clicking at menus;
-- Keyboard ingame;
-- Ingame screenshot system;
-- Export and import worlds.
+- Default world (noise);
+- Playstation Portable Edition.
 
 ***Changes***:
-- Extended menu;
-- Controls.
+- Block selection;
+- UI small update.
 
-*Frostier71, 30/11/2026, 21:13*
+*Frostier71, 15/12/2026, 00:04*

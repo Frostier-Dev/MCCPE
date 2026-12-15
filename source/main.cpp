@@ -29,8 +29,10 @@ STATE pState = STATE::IM;
 bool crouch = false;
 extern int gfxPolys, gfxVerts;
 int noshot = 0;
+int noworlds = 0;
 u16* subTextVram = nullptr;
-static std::string promptWorldPath();
+static std::string promptWorldPath(const std::string& initial = "minecraft/", const char* title = "Import World - enter path");
+static int promptExportMode();
 
 int lastTouchX = 0;
 int lastTouchY = 0;
@@ -40,6 +42,7 @@ float cameraAngleX = 0.0f;
 bool running_p = false;
 float vel = 0.08f;
 uint8_t bs = 3;
+bool hudDirty = false;         // selected block changed -> redraw the top-screen HUD
 
 std::string worldtype = "flat";
 uint8_t choaaa = 0;
@@ -49,7 +52,7 @@ const char* statusMsg = nullptr;
 
 #define MENU_COUNT 6
 static const char* const MENU_LABELS[MENU_COUNT] = {
-    "Flat World", "Default World (BLOCKED)", "Exit Game",
+    "Flat World", "Default World", "Exit Game",
     "Screenshot", "Export World", "Import World"
 };
 static const int MENU_Y[MENU_COUNT] = { 47, 57, 67, 87, 107, 117 };
@@ -65,6 +68,40 @@ void timer_handler(void) {
     spas = true;
 }
 
+#define MUSIC_COUNT 2
+#define MUSIC_SILENCE_SECONDS 60
+static const mm_word MUSIC_IDS[MUSIC_COUNT] = { MOD_MINECRAFT, MOD_SWEDEN };
+static volatile bool musicFinished = false;
+static int musicLoaded  = -1;
+static int musicSilence = 0; 
+
+static mm_word musicEventHandler(mm_word msg, mm_word param) {
+    (void)param;
+    if (msg == MMCB_SONGFINISHED) musicFinished = true;
+    return 0;
+}
+
+static void musicPlayRandom() {
+    const mm_word id = MUSIC_IDS[rand() % MUSIC_COUNT];
+    mmLoad(id);
+    mmStart(id, MM_PLAY_ONCE);
+    musicLoaded = (int)id;
+}
+
+static void musicUpdate(bool secondTick) {
+    if (musicFinished) {
+        musicFinished = false;
+        if (musicLoaded >= 0) {
+            mmStop();
+            mmUnload((mm_word)musicLoaded);
+            musicLoaded = -1;
+        }
+        musicSilence = MUSIC_SILENCE_SECONDS;
+    } else if (musicLoaded < 0 && secondTick) {
+        if (--musicSilence <= 0) musicPlayRandom();
+    }
+}
+
 static bool takeScreenshot() {
     mkdir(saveDir(), 0777);
 
@@ -72,7 +109,7 @@ static bool takeScreenshot() {
     struct stat st;
     while (noshot < 100) {
         snprintf(path, sizeof(path), "%s/screenshot-%02d.bmp", saveDir(), noshot);
-        if (stat(path, &st) != 0) break;   // first unused slot
+        if (stat(path, &st) != 0) break;
         noshot++;
     }
     if (noshot >= 100) return false;
@@ -124,6 +161,7 @@ static bool takeScreenshot() {
 
     VRAM_B_CR = oldVramB;
     noshot++;
+    SaveSettings();
     return true;
 }
 
@@ -205,10 +243,14 @@ void input(float& moveX, float& moveZ) {
                     (local_player.z + halfW > target.prevZ) && (local_player.z - halfW < target.prevZ + 1.0f);
 
                 if (!insidePlayer) {
-                    setBlockAt(target.prevX, target.prevY, target.prevZ, 3);
+                    setBlockAt(target.prevX, target.prevY, target.prevZ, bs);
                     SoundSYS::PlayBlock(bs);
                 }
             }
+        }
+        if (keys_down & KEY_SELECT) {
+            bs = (bs % 3) + 1;       // 1 = grass, 2 = dirt, 3 = cobblestone
+            hudDirty = true;
         }
     } else if (cState == STATE::IM) {
         if (keys_down & KEY_DOWN) {
@@ -220,6 +262,13 @@ void input(float& moveX, float& moveZ) {
             case 0:
                 SoundSYS::playClick();
                 worldtype = "flat";
+                readyaaa = true;
+                cState = STATE::GAME;
+                break;
+            case 1:
+                SoundSYS::playClick();
+                worldtype = "noise";
+                readyaaa = true;
                 cState = STATE::GAME;
                 break;
             case 2:
@@ -233,7 +282,18 @@ void input(float& moveX, float& moveZ) {
                 break;
             case 4:
                 SoundSYS::playClick();
-                statusMsg = Export() ? "World exported" : "Export failed";
+                {
+                    const int mode = promptExportMode();
+                    if (mode == 0) {
+                        statusMsg = Export() ? "World exported as world-XX" : "Export failed";
+                    } else if (mode == 1) {
+                        std::string name = promptWorldPath("", "Enter custom world name");
+                        if (name.empty()) statusMsg = "Export cancelled";
+                        else statusMsg = Export(name) ? "World exported" : "Export failed / name exists";
+                    } else {
+                        statusMsg = "Export cancelled";
+                    }
+                }
                 maa = 0xFF;
                 break;
             case 5: {
@@ -364,11 +424,6 @@ void clearText(u16* vram) {
     dmaFillHalfWords(0, vram, 256 * 192);
 }
 
-// ---- BEGIN KEYBOARD ---------------------------------------------------------
-// Custom on-screen keyboard. It is drawn straight into the sub-screen text
-// bitmap (subTextVram), so it never touches the earth background, the sub BG
-// layers, or any palette entry that is already in use.
-
 struct KbColors {
     u8 border, field, face, hi, sh, press;
     u8 acc, accHi, accSh, accPr;
@@ -376,8 +431,6 @@ struct KbColors {
 };
 static KbColors KC;
 
-// Adds the keyboard colours to palette slots the earth background doesn't use.
-// Existing entries (including the white/gray text colours) are left alone.
 static void initKeyboardPalette() {
     bool used[256];
     for (int i = 0; i < 256; i++) used[i] = false;
@@ -509,8 +562,6 @@ static int kbHitTest(int px, int py) {
     return -1;
 }
 
-// Square key: solid dark outline, light top/left edge, thick dark bottom/right
-// edge (raised look). Pressed keys invert the bevel and shift the label 1px.
 static void kbDrawKey(const KbKey& k, bool pressed) {
     u8 face, hi, sh, pr;
     switch (k.style) {
@@ -555,7 +606,6 @@ static void kbDrawKey(const KbKey& k, bool pressed) {
     }
 }
 
-// Inset text field; shows the tail of the path if it is too long to fit.
 static void kbDrawField(const std::string& path) {
     u16* v = subTextVram;
     kbFillRect(v, 8,  20, 240, 22, KC.border);
@@ -567,24 +617,48 @@ static void kbDrawField(const std::string& path) {
     drawText(v, 13, 27, shown.c_str(), TEXT_COLOR_WHITE);
 }
 
-static void kbDrawAll(const std::string& path) {
+static void kbDrawAll(const std::string& path, const char* title) {
     clearText(subTextVram);
-    drawText(subTextVram, 9, 7,   "Import World - enter path", TEXT_SHADOW_GRAY);
-    drawText(subTextVram, 8, 6,   "Import World - enter path", TEXT_COLOR_WHITE);
+    drawText(subTextVram, 9, 7,   title, TEXT_SHADOW_GRAY);
+    drawText(subTextVram, 8, 6,   title, TEXT_COLOR_WHITE);
     drawText(subTextVram, 9, 183, "Touch to type    B: cancel", TEXT_SHADOW_GRAY);
     drawText(subTextVram, 8, 182, "Touch to type    B: cancel", TEXT_COLOR_WHITE);
     kbDrawField(path);
     for (int i = 0; i < kbCount; i++) kbDrawKey(kbKeys[i], false);
 }
 
-static std::string promptWorldPath() {
-    std::string path = "minecraft/";
+static int promptExportMode() {
+    int selected = 0;
+    bool done = false;
+    while (!done) {
+        swiWaitForVBlank();
+        scanKeys();
+        const uint32_t down = keysDown();
+        clearText(subTextVram);
+        const char* title = "Export World";
+        const char* question = "Choose file name";
+        drawText(subTextVram, 103, 48, title, TEXT_COLOR_WHITE);
+        drawText(subTextVram, 91, 67, question, TEXT_COLOR_WHITE);
+        drawText(subTextVram, 72, 105, selected == 0 ? "> Default: world-XX" : "  Default: world-XX", TEXT_COLOR_WHITE);
+        drawText(subTextVram, 72, 125, selected == 1 ? "> Custom name" : "  Custom name", TEXT_COLOR_WHITE);
+        drawText(subTextVram, 82, 157, "A: select   B: cancel", TEXT_COLOR_WHITE);
+        if (down & (KEY_UP | KEY_DOWN)) selected = 1 - selected;
+        if (down & KEY_A) { done = true; }
+        if (down & KEY_B) { selected = -1; done = true; }
+    }
+    clearText(subTextVram);
+    return selected;
+}
+
+static std::string promptWorldPath(const std::string& initial, const char* title) {
+    std::string path = initial;
+    const bool nameMode = initial.empty();
     bool done = false;
     bool cancelled = false;
     int  pressed = -1;
 
     buildKeyboard();
-    kbDrawAll(path);
+    kbDrawAll(path, title);
 
     while (!done) {
         swiWaitForVBlank();
@@ -599,7 +673,7 @@ static std::string promptWorldPath() {
             touchRead(&t);
             const int hit = kbHitTest(t.px, t.py);
 
-            if (down & KEY_TOUCH) {                 // new tap: act immediately
+            if (down & KEY_TOUCH) {
                 pressed = hit;
                 if (hit >= 0) {
                     kbDrawKey(kbKeys[hit], true);
@@ -609,16 +683,21 @@ static std::string promptWorldPath() {
                     case KBK_CANCEL: cancelled = true; done = true; break;
                     case KBK_BKSP:   if (!path.empty()) path.pop_back(); kbDrawField(path); break;
                     case KBK_CLEAR:  path.clear(); kbDrawField(path); break;
-                    default:
-                        if (path.size() < 48) { path.push_back((char)kbKeys[hit].code); kbDrawField(path); }
+                    default: {
+                        const char ch = (char)kbKeys[hit].code;
+                        const bool allowed = !nameMode ||
+                            ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.');
+                        if (allowed && path.size() < 40) { path.push_back(ch); kbDrawField(path); }
                         break;
                     }
+                    }
                 }
-            } else if (pressed >= 0 && hit != pressed) {   // finger slid off the key
+            } else if (pressed >= 0 && hit != pressed) {
                 kbDrawKey(kbKeys[pressed], false);
                 pressed = -1;
             }
-        } else if (pressed >= 0) {                  // finger lifted
+        } else if (pressed >= 0) {
             kbDrawKey(kbKeys[pressed], false);
             pressed = -1;
         }
@@ -627,7 +706,6 @@ static std::string promptWorldPath() {
     clearText(subTextVram);
     return cancelled ? std::string() : path;
 }
-// ---- END KEYBOARD -----------------------------------------------------------
 
 int main(int argc, char* argv[]) {
     Renderer_Init();
@@ -690,22 +768,36 @@ int main(int argc, char* argv[]) {
 
     RegisterSetup();
 
-    drawTextShadow(2, 2, "Minecraft: Nintendo DS Edition\nc0.12.1");
-    drawTextShadow(2, 172, "Not Licensed, by Frostier71");
-    drawTextShadow(2, 182, "Selected Block: Cobblestone");
+    auto drawHud = [&]() {
+        clearText(textVram);
+        drawTextShadow(2, 2, "Minecraft: Nintendo DS Edition\nc0.13.0");
+        drawTextShadow(2, 172, "Not Licensed, by Frostier71");
+        char sel[48];
+        snprintf(sel, sizeof(sel), "Selected Block: %s", blockregister[bs].name);
+        drawTextShadow(2, 182, sel);
+    };
+    drawHud();
 
     fatInitDefault();
+    LoadSaveSettings();
     nitroFSInit(NULL);
 
     soundEnable();
 
+    srand((unsigned int)time(NULL));
     mmInitDefault("nitro:/soundbank.bin");
-    mmLoad(MOD_MINECRAFT);
-    mmStart(MOD_MINECRAFT, MM_PLAY_LOOP);
+    mmSetEventHandler(musicEventHandler);
+    musicPlayRandom();
 
     timerStart(0, ClockDivider_1024, TIMER_FREQ_1024(1), timer_handler);
 
+    bool readyaab = true;
+
     while (ingame) {
+        const bool secondTick = spas;
+        if (spas) spas = false;
+        musicUpdate(secondTick);
+
         if (cState == STATE::IM) {
             float dummyX = 0.0f, dummyZ = 0.0f;
             input(dummyX, dummyZ);
@@ -714,11 +806,19 @@ int main(int argc, char* argv[]) {
                 maa = choaaa;
             }
         } else if (cState == STATE::GAME) {
-            clearText(subTextVram);
             if (readyaaa) {
-                GenerateWorld(worldtype);
+                if(readyaab) {
+                    GenerateWorld(worldtype);
+                    readyaab = false;
+                }
                 clearText(subTextVram);
+                drawSubTextShadow(80, 20, "Press Start to\ngo to the menu");
+                drawSubTextShadow(2, 2, "Try PSP Edition:D Have fun!");
                 readyaaa = false;
+            }
+            if (hudDirty) {
+                drawHud();
+                hudDirty = false;
             }
             if(running_p) { vel = 0.104f; } else { vel = 0.08f; }
             float moveX = 0.0f;

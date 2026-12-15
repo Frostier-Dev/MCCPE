@@ -42,7 +42,6 @@ public:
         if (lastLoaded != 0xFFFF) mmUnloadEffect(lastLoaded);
         mmLoadEffect(id);
         mmEffect(id);
-        mmUnloadEffect(id);
         lastLoaded = id;
     }
 

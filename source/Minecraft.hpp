@@ -2,7 +2,8 @@
 #define MINECRAFT_HPP
 #include <stdint.h>
 #include <string>
-#define CHUNK_WIDTH 16
+#define CHUNK_WIDTH  16
+#define W_WIDTH      48
 #define CHUNK_HEIGHT 32
 struct Block {
     char name[32];
